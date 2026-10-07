@@ -2,14 +2,17 @@ import hmac
 import io
 import os
 import re
+import time
+import warnings
 import zipfile
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from flask import (Flask, abort, flash, redirect, render_template, request,
                    send_file, send_from_directory, session, url_for)
 from PIL import Image, ImageOps
 from pillow_heif import register_heif_opener
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from i18n import LANGS, TEXT
 
@@ -20,12 +23,57 @@ UPLOAD_DIR = BASE_DIR / "uploads"
 UPLOAD_DIR.mkdir(exist_ok=True)
 MATRICULE_RE = re.compile(r"^26\d{3,6}$")  # promo 2026: "26" + digits
 MAX_SIDE = 1200  # px, photos are resized so the longest side fits
+MAX_DISK = 450 * 1024 * 1024  # stop accepting photos before the server's disk is full
+Image.MAX_IMAGE_PIXELS = 60_000_000  # bigger images are refused instead of eating all the memory
+warnings.simplefilter("error", Image.DecompressionBombWarning)
+
+# PRODUCTION=1 on the real server (HTTPS behind a proxy, e.g. PythonAnywhere): trust the proxy for the
+# visitor's IP, send cookies over HTTPS only and tell browsers to always use HTTPS.
+PRODUCTION = os.environ.get("PRODUCTION") == "1"
 
 app = Flask(__name__)
 app.secret_key = os.environ["SECRET_KEY"]
-app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024  # raw phone photos can be big; we shrink them
-app.config["SESSION_COOKIE_SAMESITE"] = "Lax"  # blocks cross-site POSTs to admin actions
+app.config.update(
+    MAX_CONTENT_LENGTH=25 * 1024 * 1024,  # raw phone photos can be big; we shrink them
+    SESSION_COOKIE_SAMESITE="Lax",  # blocks cross-site POSTs to admin actions
+    SESSION_COOKIE_SECURE=PRODUCTION,
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=8),  # admin is logged out after 8 hours
+)
+if PRODUCTION:
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
 ADMIN_PASSWORD = os.environ["ADMIN_PASSWORD"]
+if len(ADMIN_PASSWORD) < 10:
+    print("WARNING: ADMIN_PASSWORD is short, use at least 10 characters.")
+
+MAX_FAILS, LOCK_SECONDS = 5, 15 * 60
+failed_logins = {}  # ip -> (count, first failure time); per process, reset on restart
+
+
+@app.before_request
+def same_origin_posts_only():
+    # A form posted from another website is refused (extra protection on top of SameSite cookies).
+    origin = request.headers.get("Origin")
+    # X-Forwarded-Host covers proxies like the Cloudflare tunnel; browsers can't set it cross-site.
+    allowed = {request.host, request.headers.get("X-Forwarded-Host")}
+    if request.method == "POST" and origin and origin.split("://", 1)[-1] not in allowed:
+        abort(403)
+
+
+@app.after_request
+def security_headers(response):
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
+        "img-src 'self' blob: data:; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "same-origin"
+    if PRODUCTION:
+        response.headers["Strict-Transport-Security"] = "max-age=31536000"
+    if request.path.startswith("/admin"):
+        response.headers["Cache-Control"] = "no-store"  # don't keep admin pages/photos in shared browsers
+    return response
 
 
 def photos():
@@ -83,9 +131,13 @@ def index():
             flash(error, "error")
         elif not file:
             flash(t("err_nophoto"), "error")
+        elif sum(p.stat().st_size for p in UPLOAD_DIR.iterdir()) > MAX_DISK:
+            flash(t("err_full"), "error")
         else:
             try:
-                img = ImageOps.exif_transpose(Image.open(file.stream))  # fix phone rotation
+                img = Image.open(file.stream)
+                img.draft("RGB", (MAX_SIDE, MAX_SIDE))  # JPEGs are decoded at reduced size: fast, little memory
+                img = ImageOps.exif_transpose(img)  # fix phone rotation
                 img = img.convert("RGB")
                 img.thumbnail((MAX_SIDE, MAX_SIDE))
             except Exception:
@@ -106,10 +158,22 @@ def index():
 @app.route("/admin/login", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
-        if hmac.compare_digest(request.form.get("password", ""), ADMIN_PASSWORD):
+        ip = request.remote_addr
+        count, since = failed_logins.get(ip, (0, time.time()))
+        if time.time() - since > LOCK_SECONDS:
+            count, since = 0, time.time()
+        if count >= MAX_FAILS:
+            flash("Trop d'essais. Réessaie dans 15 minutes.", "error")
+        elif hmac.compare_digest(request.form.get("password", "").encode(), ADMIN_PASSWORD.encode()):
+            failed_logins.pop(ip, None)
+            session.clear()  # fresh session on login
+            session.permanent = True
             session["admin"] = True
             return redirect(url_for("admin"))
-        flash("Mot de passe incorrect.", "error")
+        else:
+            failed_logins[ip] = (count + 1, since)
+            time.sleep(1)  # slows down password guessing
+            flash("Mot de passe incorrect.", "error")
     return render_template("login.html")
 
 
@@ -180,4 +244,4 @@ def too_large(_):
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run()

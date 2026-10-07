@@ -91,6 +91,7 @@ Files there live on a normal disk, so photos survive restarts and code updates.
    import os, sys
    os.environ["SECRET_KEY"] = "a-long-random-string"
    os.environ["ADMIN_PASSWORD"] = "your-strong-password"
+   os.environ["PRODUCTION"] = "1"
    sys.path.insert(0, "/home/USERNAME/supnum")
    from app import app as application
    ```
