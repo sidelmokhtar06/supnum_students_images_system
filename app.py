@@ -26,7 +26,7 @@ ORIGINAL_DIR = UPLOAD_DIR / "originals"  # untouched photos, kept in case the wh
 ORIGINAL_DIR.mkdir(exist_ok=True)
 MATRICULE_RE = re.compile(r"^26\d{3,6}$")  # promo 2026: "26" + digits
 MAX_SIDE = 1200  # px, photos are resized so the longest side fits
-MAX_DISK = 450 * 1024 * 1024  # stop accepting photos before the server's disk is full
+MAX_DISK = 350 * 1024 * 1024  # photos only; the 512 MB account also holds ~100 MB of libraries
 Image.MAX_IMAGE_PIXELS = 60_000_000  # bigger images are refused instead of eating all the memory
 warnings.simplefilter("error", Image.DecompressionBombWarning)
 
