@@ -21,6 +21,8 @@ register_heif_opener()  # lets Pillow open iPhone HEIC photos
 BASE_DIR = Path(__file__).parent
 UPLOAD_DIR = BASE_DIR / "uploads"
 UPLOAD_DIR.mkdir(exist_ok=True)
+ORIGINAL_DIR = UPLOAD_DIR / "originals"  # untouched photos, kept in case the white-background cut-out went wrong
+ORIGINAL_DIR.mkdir(exist_ok=True)
 MATRICULE_RE = re.compile(r"^26\d{3,6}$")  # promo 2026: "26" + digits
 MAX_SIDE = 1200  # px, photos are resized so the longest side fits
 MAX_DISK = 450 * 1024 * 1024  # stop accepting photos before the server's disk is full
@@ -62,7 +64,9 @@ def same_origin_posts_only():
 @app.after_request
 def security_headers(response):
     response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+        # cdn.jsdelivr.net + storage.googleapis.com: the MediaPipe model that whitens the background in the browser
+        "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net 'wasm-unsafe-eval'; "
+        "connect-src 'self' https://cdn.jsdelivr.net https://storage.googleapis.com; "
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
         "img-src 'self' blob: data:; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
     )
@@ -74,6 +78,15 @@ def security_headers(response):
     if request.path.startswith("/admin"):
         response.headers["Cache-Control"] = "no-store"  # don't keep admin pages/photos in shared browsers
     return response
+
+
+def to_jpeg(file):
+    """Open an uploaded image, fix its rotation and shrink it. Raises if it isn't a valid image."""
+    img = Image.open(file.stream)
+    img.draft("RGB", (MAX_SIDE, MAX_SIDE))  # JPEGs are decoded at reduced size: fast, little memory
+    img = ImageOps.exif_transpose(img).convert("RGB")  # fix phone rotation
+    img.thumbnail((MAX_SIDE, MAX_SIDE))
+    return img
 
 
 def photos():
@@ -131,15 +144,11 @@ def index():
             flash(error, "error")
         elif not file:
             flash(t("err_nophoto"), "error")
-        elif sum(p.stat().st_size for p in UPLOAD_DIR.iterdir()) > MAX_DISK:
+        elif sum(p.stat().st_size for p in UPLOAD_DIR.rglob("*") if p.is_file()) > MAX_DISK:
             flash(t("err_full"), "error")
         else:
             try:
-                img = Image.open(file.stream)
-                img.draft("RGB", (MAX_SIDE, MAX_SIDE))  # JPEGs are decoded at reduced size: fast, little memory
-                img = ImageOps.exif_transpose(img)  # fix phone rotation
-                img = img.convert("RGB")
-                img.thumbnail((MAX_SIDE, MAX_SIDE))
+                img = to_jpeg(file)
             except Exception:
                 flash(t("err_badimg"), "error")
                 return redirect(url_for("index"))
@@ -150,6 +159,12 @@ def index():
             except FileExistsError:
                 flash(t("err_taken", m=matricule), "error")
                 return redirect(url_for("index"))
+            original = request.files.get("original")  # sent when the browser whitened the background
+            if original:
+                try:
+                    to_jpeg(original).save(ORIGINAL_DIR / f"{matricule}.jpg", "JPEG", quality=85)
+                except Exception:
+                    pass  # the white-background photo is what matters
             flash(t("ok_saved", m=matricule), "ok")
         return redirect(url_for("index"))
     return render_template("index.html", lang=lang(), t=TEXT[lang()])
@@ -188,13 +203,21 @@ def admin():
     require_admin()
     items = [(n, (UPLOAD_DIR / n).stat().st_mtime) for n in photos()]
     items.sort(key=lambda it: it[1], reverse=True)  # newest first
-    return render_template("admin.html", items=items, datetime=datetime)
+    originals = {p.name for p in ORIGINAL_DIR.iterdir()}
+    return render_template("admin.html", items=items, originals=originals, datetime=datetime)
 
 
 @app.route("/admin/photo/<name>")
 def photo(name):
     require_admin()
     return send_from_directory(UPLOAD_DIR, name, as_attachment="dl" in request.args)
+
+
+@app.route("/admin/original/<name>")
+def original(name):
+    require_admin()
+    existing_photo(name)
+    return send_from_directory(ORIGINAL_DIR, name)
 
 
 def existing_photo(name):
@@ -207,6 +230,7 @@ def existing_photo(name):
 def delete():
     require_admin()
     existing_photo(request.form["name"]).unlink()
+    (ORIGINAL_DIR / request.form["name"]).unlink(missing_ok=True)
     flash(f"{request.form['name']} supprimée.", "ok")
     return redirect(url_for("admin"))
 
@@ -222,6 +246,8 @@ def rename():
         flash(f"Une photo existe déjà pour {matricule}.", "error")
     else:
         src.rename(UPLOAD_DIR / f"{matricule}{src.suffix}")
+        if (ORIGINAL_DIR / src.name).exists():
+            (ORIGINAL_DIR / src.name).rename(ORIGINAL_DIR / f"{matricule}{src.suffix}")
         flash(f"{src.stem} renommée en {matricule}.", "ok")
     return redirect(url_for("admin"))
 
@@ -233,6 +259,8 @@ def download_all():
     with zipfile.ZipFile(buf, "w") as zf:
         for name in photos():
             zf.write(UPLOAD_DIR / name, name)
+            if (ORIGINAL_DIR / name).exists():
+                zf.write(ORIGINAL_DIR / name, f"originals/{name}")
     buf.seek(0)
     return send_file(buf, download_name="supnum_photos.zip", as_attachment=True)
 

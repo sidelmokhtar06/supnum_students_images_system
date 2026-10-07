@@ -65,6 +65,7 @@
       <a href="{{ url_for('photo', name=name) }}" target="_blank"><img src="{{ url_for('photo', name=name) }}" alt="{{ name }}" loading="lazy"></a>
       <div class="meta">
         <div class="who"><div class="name">{{ m }}</div><div class="date">{{ datetime.fromtimestamp(t).strftime("%d/%m à %H:%M") }}</div></div>
+        {% if name in originals %}<a class="btn ghost icon-only" title="Photo originale (avant fond blanc)" href="{{ url_for('original', name=name) }}" target="_blank">{{ icon("image", 16) }}</a>{% endif %}
         <a class="btn ghost icon-only" title="Télécharger" href="{{ url_for('photo', name=name, dl=1) }}">{{ icon("download", 16) }}</a>
         <form method="post" action="{{ url_for('rename') }}" onsubmit="return askName(this)">
           <input type="hidden" name="name" value="{{ name }}"><input type="hidden" name="matricule">

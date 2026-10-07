@@ -38,6 +38,7 @@ TEXT = {
             "digits": "Uniquement des chiffres, 5 à 8 au total",
             "keep": "Continue…",
             "caption": "Promo 2026",
+            "bg_working": "Fond blanc en cours…",
             "good": [
                 "Parfait, matricule libre !",
                 "Matricule validé, champion(ne)",
@@ -99,6 +100,7 @@ TEXT = {
             "digits": "Digits only, 5 to 8 in total",
             "keep": "Keep going…",
             "caption": "Class of 2026",
+            "bg_working": "Making the background white…",
             "good": [
                 "Perfect, this ID is free!",
                 "ID approved, champion",
@@ -160,6 +162,7 @@ TEXT = {
             "digits": "أرقام فقط، من 5 إلى 8 أرقام",
             "keep": "تابع…",
             "caption": "دفعة 2026",
+            "bg_working": "جارٍ جعل الخلفية بيضاء…",
             "good": [
                 "ممتاز، الرقم متاح!",
                 "تم التحقق، يا بطل",
