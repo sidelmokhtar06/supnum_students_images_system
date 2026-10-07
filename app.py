@@ -2,6 +2,7 @@ import hmac
 import io
 import os
 import re
+import secrets
 import time
 import warnings
 import zipfile
@@ -33,8 +34,33 @@ warnings.simplefilter("error", Image.DecompressionBombWarning)
 # visitor's IP, send cookies over HTTPS only and tell browsers to always use HTTPS.
 PRODUCTION = os.environ.get("PRODUCTION") == "1"
 
+# Example values from the docs/chat: anyone could know them, so they're never accepted.
+EXAMPLE_SECRETS = {
+    "type-any-long-random-text-here-1234567890", "paste-a-long-random-string-here", "a-long-random-string",
+    "any-long-random-text-1234567890abcdef", "change-me", "dev", "x",
+}
+EXAMPLE_PASSWORDS = {
+    "your-strong-password", "the-password-your-colleagues-will-use", "choose-a-password",
+    "choose-a-strong-password", "un-mot-de-passe-solide", "un-vrai-mot-de-passe", "mot-de-passe",
+    "test-local-123", "admin", "change-me",
+}
+
+
+def load_secret_key():
+    """SECRET_KEY signs the admin login cookie: whoever knows it can forge an admin session.
+    A missing, short or example key is replaced by a random one kept on the server (never in git)."""
+    key = os.environ.get("SECRET_KEY", "")
+    if len(key) >= 32 and key not in EXAMPLE_SECRETS:
+        return key
+    path = BASE_DIR / ".secret_key"
+    if not path.exists():
+        path.write_text(secrets.token_hex(32))
+        path.chmod(0o600)
+    return path.read_text().strip()
+
+
 app = Flask(__name__)
-app.secret_key = os.environ["SECRET_KEY"]
+app.secret_key = load_secret_key()
 app.config.update(
     MAX_CONTENT_LENGTH=25 * 1024 * 1024,  # raw phone photos can be big; we shrink them
     SESSION_COOKIE_SAMESITE="Lax",  # blocks cross-site POSTs to admin actions
@@ -44,8 +70,8 @@ app.config.update(
 if PRODUCTION:
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
 ADMIN_PASSWORD = os.environ["ADMIN_PASSWORD"]
-if len(ADMIN_PASSWORD) < 10:
-    print("WARNING: ADMIN_PASSWORD is short, use at least 10 characters.")
+if PRODUCTION and (len(ADMIN_PASSWORD) < 12 or ADMIN_PASSWORD.lower() in EXAMPLE_PASSWORDS):
+    raise RuntimeError("ADMIN_PASSWORD is too weak: use 12+ characters, not an example from the docs.")
 
 MAX_FAILS, LOCK_SECONDS = 5, 15 * 60
 failed_logins = {}  # ip -> (count, first failure time); per process, reset on restart
