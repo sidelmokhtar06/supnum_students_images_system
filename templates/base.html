@@ -28,6 +28,7 @@
     .input .icon { position: absolute; inset-inline-start: 12px; top: 13px; color: var(--muted); }
     .input input { width: 100%; padding: 12px; padding-inline-start: 42px; font-size: 1rem; border: 2px solid #e2e6f3; border-radius: 12px; outline: none; transition: border-color .2s; font-family: inherit; }
     .input input:focus { border-color: var(--blue); }
+    [hidden] { display: none !important; }  /* the hidden attribute wins over .btn, .item… display rules */
     .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 11px 16px; border: 0; border-radius: 12px;
            background: var(--blue); color: #fff; font: 600 .95rem Inter, sans-serif; cursor: pointer; text-decoration: none; transition: transform .1s, filter .2s; }
     .btn:hover { filter: brightness(1.08); } .btn:active { transform: scale(.96); }
