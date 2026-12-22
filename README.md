@@ -1,8 +1,15 @@
-# SupNum – Photos des nouveaux étudiants
+# SupNum – Photos des étudiants
 
-Students enter their matricule (must start with `26`) and take or upload a photo.
-Each photo is converted to JPEG and saved as `uploads/<MATRICULE>.jpg`. A matricule can only be used once.
-Admin page: `/admin` (view, rename, delete, download one or all as a zip).
+Students choose their level, enter their matricule and take or upload a photo:
+
+| Level | Matricule must start with | Saved in |
+| --- | --- | --- |
+| L1 | `26` | `uploads/L1/<MATRICULE>.jpg` |
+| L3 | `24`, or `23` / `22` / `21` / `20` for students who repeated a year | `uploads/L3/<MATRICULE>.jpg` |
+
+Levels and prefixes are set in `LEVELS` at the top of `app.py`. A matricule can only be used once, across all levels.
+Give students a link that pre-selects their level: `https://SITE/?level=L3`.
+Admin page: `/admin`, one tab per level (view, rename, delete, download one, or all of a level as a zip).
 
 ---
 
@@ -98,6 +105,7 @@ Files there live on a normal disk, so photos survive restarts and code updates.
 5. Click **Reload**.
 
 **Updating later:** `cd ~/supnum && git pull`, then **Reload**. Photos in `uploads/` are not in git, so they are never touched.
+Photos saved before levels existed (straight in `uploads/`) are moved into `uploads/L1/` automatically on the first start.
 **Backups:** download the zip from `/admin` regularly. Never delete the `~/supnum` folder on the server.
 
 ---

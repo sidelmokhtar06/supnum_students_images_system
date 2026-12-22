@@ -8,10 +8,10 @@
   #intro:not(.play) { display: none; }  /* shown by playIntro() so its animations start at the right moment */
   #intro.bye { opacity: 0; transform: scale(1.15); pointer-events: none; }
   #intro .cap { color: var(--sun); animation: drop 1s cubic-bezier(.3,1.6,.5,1) both, wiggle 1.2s 1s ease-in-out 2; display: inline-block; }
-  #intro .hello { font: 600 1.1rem Fredoka, Tajawal, sans-serif; opacity: 0; animation: fade .5s .6s forwards; letter-spacing: .1em; }
+  #intro .hello { font: 600 1.1rem Fredoka, Tajawal, sans-serif; padding-inline: 16px; text-wrap: balance; opacity: 0; animation: fade .5s .6s forwards; letter-spacing: .1em; }
   #intro .title { font: 700 clamp(2rem, 9vw, 4rem) Fredoka, Tajawal, sans-serif; margin: 8px 0; line-height: 1.1; }
   #intro .title span { display: inline-block; opacity: 0; animation: jump .6s cubic-bezier(.3,1.8,.5,1) forwards; }
-  #intro .title .inf { color: var(--pink); animation: none; opacity: 1; }
+  #intro .title .accent { color: var(--pink); animation: none; opacity: 1; }
   #intro .tag { opacity: 0; animation: fade .6s 2.2s forwards; color: #c7d2ff; }
   #intro .skip { position: absolute; bottom: 24px; left: 0; right: 0; font-size: .8rem; color: #8f9bd0; }
   @keyframes drop { from { transform: translateY(-120vh) rotate(-40deg); } }
@@ -40,6 +40,20 @@
   .input.bad input { border-color: var(--red); }
   .shake { animation: shake .4s; }
   @keyframes shake { 20%, 60% { transform: translateX(-8px); } 40%, 80% { transform: translateX(8px); } }
+
+  /* ---------- Level picker (L1 / L3) ---------- */
+  .levels { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .lvl { position: relative; cursor: pointer; }
+  .lvl input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+  .lvl span { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 12px 8px; border: 2px solid #e2e6f3;
+              border-radius: 16px; background: #fafbff; color: var(--navy); transition: all .2s; }
+  .lvl b { font: 600 1.4rem Fredoka, Tajawal, sans-serif; }
+  .lvl small { color: var(--muted); font-size: .8rem; }
+  .lvl:hover span { border-color: var(--blue); transform: translateY(-2px); }
+  .lvl input:checked + span { border-color: var(--blue); background: var(--blue); color: #fff; box-shadow: 0 6px 14px #2f5bea44; }
+  .lvl input:checked + span small { color: #fff; }
+  .lvl input:focus-visible + span { outline: 3px solid var(--sun); outline-offset: 2px; }
+  #cLvl { display: inline-block; background: var(--blue); color: #fff; border-radius: 999px; padding: 2px 12px; font-weight: 600; margin-top: 6px; }
 
   /* ---------- Photo picker ---------- */
   .pick { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 18px 8px; border: 2px dashed #cfd7f3; border-radius: 16px;
@@ -227,8 +241,8 @@
 <div id="intro" onclick="hideIntro()">
   <div>
     <div class="cap">{{ icon("grad", 90) }}</div>
-    <div class="hello">{{ t.welcome }}</div>
-    <div class="title" id="introTitle" dir="ltr">SupNum <span class="inf">Inferieurat</span></div>
+    <div class="hello">{{ t.js.lv[level].welcome if level else t.welcome }}</div>
+    <div class="title" id="introTitle" dir="ltr">SupNum{% if level %} {% endif %}<span class="accent">{{ level or "" }}</span></div>
     <div class="tag">{{ t.tagline }} {{ icon("camera", 18) }}</div>
   </div>
   <div class="skip">{{ t.skip }}</div>
@@ -248,6 +262,7 @@
   <div class="box">
     <img class="thumb" id="cThumb" alt="">
     <h2 style="margin:12px 0 0">{{ t.confirm_title }}</h2>
+    <div id="cLvl"></div>
     <div class="big" id="cMat" dir="ltr"></div>
     <p>{{ t.confirm_text }}</p>
     <div class="row">
@@ -260,7 +275,7 @@
 <div class="wrap">
   <nav class="langs">
     {% for code, label in [("fr", "FR"), ("en", "EN"), ("ar", "عربي")] %}
-      <a href="?lang={{ code }}" class="{{ 'active' if code == lang }}">{{ label }}</a>
+      <a href="?lang={{ code }}{{ '&level=' ~ level if level }}" class="{{ 'active' if code == lang }}">{{ label }}</a>
     {% endfor %}
   </nav>
   <div class="brand"><span class="logo" id="logo" title="{{ t.logo_hint }}">{{ icon("grad", 24) }}</span>SupNum</div>
@@ -283,7 +298,7 @@
         <div>
           <div class="school">{{ icon("grad", 18) }} SupNum</div>
           <div class="num" id="idNum" dir="ltr"></div>
-          <div class="promo">{{ t.card_promo }}</div>
+          <div class="promo">{{ t.js.lv[level].promo if level else t.js.caption }}</div>
         </div>
       </div>
       <small>{{ t.card_note }}</small>
@@ -297,9 +312,17 @@
     <p class="sub">{{ t.sub }}</p>
 
     <form method="post" enctype="multipart/form-data" id="form">
+      <label class="field">{{ t.level }}</label>
+      <div class="levels" id="levels" role="radiogroup">
+        {% for lv in levels %}
+        <label class="lvl"><input type="radio" name="level" value="{{ lv }}" required {{ 'checked' if lv == level }}>
+          <span><b>{{ lv }}</b><small>{{ t.js.lv[lv].name }}</small></span></label>
+        {% endfor %}
+      </div>
+
       <label class="field" for="matricule">{{ t.matricule }}</label>
       <div class="input" id="mBox">{{ icon("user") }}
-        <input type="text" id="matricule" name="matricule" required pattern="26[0-9]{3,6}" inputmode="numeric" autocomplete="off" placeholder="{{ t.placeholder }}">
+        <input type="text" id="matricule" name="matricule" required inputmode="numeric" autocomplete="off" placeholder="{{ t.js.lv[level].placeholder if level else '' }}">
         <span class="state">{{ icon("check") }}</span>
       </div>
       <div class="hint" id="hint"></div>
@@ -333,6 +356,7 @@
 
 <script type="application/json" id="icons">{{ paths|tojson }}</script>
 <script type="application/json" id="i18n">{{ t.js|tojson }}</script>
+<script type="application/json" id="prefixes">{{ levels|tojson }}</script>
 <script>
   const $ = id => document.getElementById(id);
   const rnd = a => a[Math.floor(Math.random() * a.length)];
@@ -358,9 +382,9 @@
       s.style.animationDelay = (0.8 + i++ * 0.07) + 's';
       return s;
     });
-    const inf = t.querySelector('.inf');
-    const first = split(t.firstChild), second = split(inf);
-    t.replaceChildren(...first); inf.replaceChildren(...second); t.append(inf);
+    const accent = t.querySelector('.accent');  // the level (L1/L3) in pink, when the link gave one
+    const first = split(t.firstChild), second = split(accent);
+    t.replaceChildren(...first); accent.replaceChildren(...second); t.append(accent);
     intro.classList.add('play');
     setTimeout(() => confetti(80), 2000);
     setTimeout(hideIntro, 4200);
@@ -374,7 +398,8 @@
       if (b.dataset.lang === document.documentElement.lang) {
         setTimeout(() => { chooser.classList.add('bye'); playIntro(); setTimeout(() => chooser.remove(), 500); }, 300);
       } else {
-        setTimeout(() => location.href = '/?lang=' + b.dataset.lang + '&go=1', 300);
+        const lv = new URLSearchParams(location.search).get('level');
+        setTimeout(() => location.href = '/?lang=' + b.dataset.lang + '&go=1' + (lv ? '&level=' + lv : ''), 300);
       }
     }));
   } else if (params.has('go') && !document.querySelector('.msg')) playIntro();
@@ -419,22 +444,33 @@
     mOk = state === 'good';
     updateSend();
   }
-  m.addEventListener('input', () => {
-    const v = m.value.trim();
+  // Allowed first two digits per level, e.g. {"L1": ["26"], "L3": ["24", "23", ...]} (same list as the server).
+  const PREFIXES = JSON.parse($('prefixes').textContent);
+  let level = document.querySelector('[name=level]:checked')?.value;
+  document.querySelectorAll('[name=level]').forEach(r => r.addEventListener('change', () => {
+    level = r.value;
+    m.placeholder = T.lv[level].placeholder;
+    validate();
+  }));
+  function validate() {
+    const v = m.value.trim(), lv = level;
     clearTimeout(timer);
     if (!v) return setHint('', '');
-    if (!'26'.startsWith(v.slice(0, 2))) { replay(mBox, 'shake'); return setHint('bad', T.must26); }
+    if (!lv) { replay($('levels'), 'shake'); return setHint('bad', T.pick_level); }
+    if (!PREFIXES[lv].some(p => p.startsWith(v.slice(0, 2)))) { replay(mBox, 'shake'); return setHint('bad', T.lv[lv].must); }
     if (/\D/.test(v) || v.length > 8) { replay(mBox, 'shake'); return setHint('bad', T.digits); }
-    if (!/^26\d{3,6}$/.test(v)) return setHint('', T.keep);
+    if (v.length < 5) return setHint('', T.keep);
     timer = setTimeout(async () => {
       try {
-        const r = await (await fetch('/check/' + encodeURIComponent(v))).json();
-        if (m.value.trim() !== v) return;
+        const r = await (await fetch('/check/' + encodeURIComponent(v) + '?level=' + lv)).json();
+        if (m.value.trim() !== v || level !== lv) return;
         if (!r.ok) { replay(mBox, 'shake'); setHint('bad', r.error); }
         else setHint('good', rnd(T.good));
       } catch (e) { setHint('good', ''); }
     }, 300);
-  });
+  }
+  m.addEventListener('input', validate);
+  if (m.value) validate();  // browser restored the field (back button)
 
   // ----- Photo pick: flash, polaroid that "develops", sticker, compliment -----
   let hasPhoto = false;
@@ -535,6 +571,7 @@
   let confirmed = false;
   function openConfirm() {
     $('cThumb').src = $('preview').src;
+    $('cLvl').textContent = level + ' · ' + T.lv[level].name;
     $('cMat').replaceChildren(...[...m.value.trim()].map((ch, k) => {
       const s = document.createElement('span');
       s.textContent = ch;
@@ -549,6 +586,7 @@
   }
 
   $('form').addEventListener('submit', e => {
+    if (!level) { e.preventDefault(); replay($('levels'), 'shake'); return; }
     if (!hasPhoto) { e.preventDefault(); replay($('pickers'), 'shake'); return; }
     if (busy) { e.preventDefault(); replay($('shot'), 'shake'); return; }  // wait for the white background
     if (!confirmed) { e.preventDefault(); openConfirm(); return; }

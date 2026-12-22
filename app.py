@@ -21,10 +21,14 @@ register_heif_opener()  # lets Pillow open iPhone HEIC photos
 
 BASE_DIR = Path(__file__).parent
 UPLOAD_DIR = BASE_DIR / "uploads"
-UPLOAD_DIR.mkdir(exist_ok=True)
-ORIGINAL_DIR = UPLOAD_DIR / "originals"  # untouched photos, kept in case the white-background cut-out went wrong
-ORIGINAL_DIR.mkdir(exist_ok=True)
-MATRICULE_RE = re.compile(r"^26\d{3,6}$")  # promo 2026: "26" + digits
+# Each level has its own folder: uploads/L1/, uploads/L3/ (+ originals/ inside: untouched photos, kept in case
+# the white-background cut-out went wrong). A matricule is 5-8 digits starting with one of its level's prefixes.
+LEVELS = {
+    "L1": ("26",),                          # promo 2026
+    "L3": ("24", "23", "22", "21", "20"),   # promo 2024, plus students who repeated a year
+}
+for _level in LEVELS:
+    (UPLOAD_DIR / _level / "originals").mkdir(parents=True, exist_ok=True)
 MAX_SIDE = 1200  # px, photos are resized so the longest side fits
 MAX_DISK = 350 * 1024 * 1024  # photos only; the 512 MB account also holds ~100 MB of libraries
 Image.MAX_IMAGE_PIXELS = 60_000_000  # bigger images are refused instead of eating all the memory
@@ -115,8 +119,38 @@ def to_jpeg(file):
     return img
 
 
-def photos():
-    return sorted(p.name for p in UPLOAD_DIR.iterdir() if p.is_file())
+def move_old_photos():
+    """Before levels existed, every photo was an L1 photo saved straight in uploads/. Move them into uploads/L1/."""
+    for old, new in ((UPLOAD_DIR, UPLOAD_DIR / "L1"), (UPLOAD_DIR / "originals", UPLOAD_DIR / "L1" / "originals")):
+        if not old.is_dir():
+            continue
+        for f in old.iterdir():
+            if f.is_file() and not (new / f.name).exists():
+                try:
+                    f.rename(new / f.name)
+                except FileNotFoundError:
+                    pass  # another server process moved it first
+    try:
+        (UPLOAD_DIR / "originals").rmdir()
+    except OSError:
+        pass  # already gone, or not empty
+
+
+move_old_photos()
+
+
+def photos(level):
+    return sorted(p.name for p in (UPLOAD_DIR / level).iterdir() if p.is_file())
+
+
+def valid_level(level):
+    if level not in LEVELS:
+        abort(404)
+    return level
+
+
+def matches_level(matricule, level):
+    return bool(re.fullmatch(r"\d{5,8}", matricule)) and matricule[:2] in LEVELS.get(level, ())
 
 
 def require_admin():
@@ -125,7 +159,8 @@ def require_admin():
 
 
 def is_taken(matricule):
-    return any(UPLOAD_DIR.glob(f"{matricule}.*"))
+    """A matricule belongs to one student, so it is checked against every level."""
+    return any(any((UPLOAD_DIR / level).glob(f"{matricule}.*")) for level in LEVELS)
 
 
 def lang():
@@ -145,10 +180,12 @@ def remember_lang(response):
     return response
 
 
-def check_matricule(matricule):
-    """Return an error message, or None if the matricule can be used."""
-    if not MATRICULE_RE.match(matricule):
-        return t("err_invalid")
+def check_matricule(matricule, level):
+    """Return an error message, or None if the matricule can be used for this level."""
+    if level not in LEVELS:
+        return t("err_level")
+    if not matches_level(matricule, level):
+        return TEXT[lang()]["js"]["lv"][level]["invalid"]
     if is_taken(matricule):
         return t("err_taken", m=matricule)
     return None
@@ -156,7 +193,7 @@ def check_matricule(matricule):
 
 @app.route("/check/<matricule>")
 def check(matricule):
-    error = check_matricule(matricule)
+    error = check_matricule(matricule, request.args.get("level"))
     return {"ok": error is None, "error": error}
 
 
@@ -164,8 +201,10 @@ def check(matricule):
 def index():
     if request.method == "POST":
         matricule = request.form.get("matricule", "").strip().upper()
+        level = request.form.get("level")
         file = request.files.get("photo")
-        error = check_matricule(matricule)
+        error = check_matricule(matricule, level)
+        back = redirect(url_for("index", level=level if level in LEVELS else None))
         if error:
             flash(error, "error")
         elif not file:
@@ -177,23 +216,25 @@ def index():
                 img = to_jpeg(file)
             except Exception:
                 flash(t("err_badimg"), "error")
-                return redirect(url_for("index"))
+                return back
             try:
                 # "xb" fails if the file already exists, so two simultaneous uploads can't overwrite each other.
-                with open(UPLOAD_DIR / f"{matricule}.jpg", "xb") as out:
+                with open(UPLOAD_DIR / level / f"{matricule}.jpg", "xb") as out:
                     img.save(out, "JPEG", quality=85)
             except FileExistsError:
                 flash(t("err_taken", m=matricule), "error")
-                return redirect(url_for("index"))
+                return back
             original = request.files.get("original")  # sent when the browser whitened the background
             if original:
                 try:
-                    to_jpeg(original).save(ORIGINAL_DIR / f"{matricule}.jpg", "JPEG", quality=85)
+                    to_jpeg(original).save(UPLOAD_DIR / level / "originals" / f"{matricule}.jpg", "JPEG", quality=85)
                 except Exception:
                     pass  # the white-background photo is what matters
             flash(t("ok_saved", m=matricule), "ok")
-        return redirect(url_for("index"))
-    return render_template("index.html", lang=lang(), t=TEXT[lang()])
+        return back
+    level = request.args.get("level")  # a link like /?level=L3 pre-selects the level
+    return render_template("index.html", lang=lang(), t=TEXT[lang()], levels=LEVELS,
+                           level=level if level in LEVELS else None)
 
 
 @app.route("/admin/login", methods=["GET", "POST"])
@@ -227,68 +268,78 @@ def logout():
 @app.route("/admin")
 def admin():
     require_admin()
-    items = [(n, (UPLOAD_DIR / n).stat().st_mtime) for n in photos()]
+    level = request.args.get("level", "L1")
+    level = level if level in LEVELS else "L1"
+    folder = UPLOAD_DIR / level
+    items = [(n, (folder / n).stat().st_mtime) for n in photos(level)]
     items.sort(key=lambda it: it[1], reverse=True)  # newest first
-    originals = {p.name for p in ORIGINAL_DIR.iterdir()}
-    return render_template("admin.html", items=items, originals=originals, datetime=datetime)
+    originals = {p.name for p in (folder / "originals").iterdir()}
+    counts = {lv: len(photos(lv)) for lv in LEVELS}
+    return render_template("admin.html", items=items, originals=originals, datetime=datetime,
+                           level=level, counts=counts)
 
 
-@app.route("/admin/photo/<name>")
-def photo(name):
+@app.route("/admin/photo/<level>/<name>")
+def photo(level, name):
     require_admin()
-    return send_from_directory(UPLOAD_DIR, name, as_attachment="dl" in request.args)
+    existing_photo(level, name)
+    return send_from_directory(UPLOAD_DIR / level, name, as_attachment="dl" in request.args)
 
 
-@app.route("/admin/original/<name>")
-def original(name):
+@app.route("/admin/original/<level>/<name>")
+def original(level, name):
     require_admin()
-    existing_photo(name)
-    return send_from_directory(ORIGINAL_DIR, name)
+    existing_photo(level, name)
+    return send_from_directory(UPLOAD_DIR / level / "originals", name)
 
 
-def existing_photo(name):
-    if name not in photos():
+def existing_photo(level, name):
+    if name not in photos(valid_level(level)):
         abort(404)
-    return UPLOAD_DIR / name
+    return UPLOAD_DIR / level / name
 
 
 @app.post("/admin/delete")
 def delete():
     require_admin()
-    existing_photo(request.form["name"]).unlink()
-    (ORIGINAL_DIR / request.form["name"]).unlink(missing_ok=True)
-    flash(f"{request.form['name']} supprimée.", "ok")
-    return redirect(url_for("admin"))
+    level, name = request.form["level"], request.form["name"]
+    existing_photo(level, name).unlink()
+    (UPLOAD_DIR / level / "originals" / name).unlink(missing_ok=True)
+    flash(f"{name} ({level}) supprimée.", "ok")
+    return redirect(url_for("admin", level=level))
 
 
 @app.post("/admin/rename")
 def rename():
     require_admin()
-    src = existing_photo(request.form["name"])
+    level = request.form["level"]
+    src = existing_photo(level, request.form["name"])
     matricule = request.form.get("matricule", "").strip().upper()
-    if not MATRICULE_RE.match(matricule):
-        flash("Matricule invalide.", "error")
+    if not matches_level(matricule, level):
+        flash(f"Matricule invalide pour {level} (doit commencer par {' / '.join(LEVELS[level])}).", "error")
     elif is_taken(matricule):
         flash(f"Une photo existe déjà pour {matricule}.", "error")
     else:
-        src.rename(UPLOAD_DIR / f"{matricule}{src.suffix}")
-        if (ORIGINAL_DIR / src.name).exists():
-            (ORIGINAL_DIR / src.name).rename(ORIGINAL_DIR / f"{matricule}{src.suffix}")
+        src.rename(src.with_name(f"{matricule}{src.suffix}"))
+        old_original = UPLOAD_DIR / level / "originals" / src.name
+        if old_original.exists():
+            old_original.rename(old_original.with_name(f"{matricule}{src.suffix}"))
         flash(f"{src.stem} renommée en {matricule}.", "ok")
-    return redirect(url_for("admin"))
+    return redirect(url_for("admin", level=level))
 
 
-@app.route("/admin/download-all")
-def download_all():
+@app.route("/admin/download-all/<level>")
+def download_all(level):
     require_admin()
+    folder = UPLOAD_DIR / valid_level(level)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
-        for name in photos():
-            zf.write(UPLOAD_DIR / name, name)
-            if (ORIGINAL_DIR / name).exists():
-                zf.write(ORIGINAL_DIR / name, f"originals/{name}")
+        for name in photos(level):
+            zf.write(folder / name, name)
+            if (folder / "originals" / name).exists():
+                zf.write(folder / "originals" / name, f"originals/{name}")
     buf.seek(0)
-    return send_file(buf, download_name="supnum_photos.zip", as_attachment=True)
+    return send_file(buf, download_name=f"supnum_photos_{level}.zip", as_attachment=True)
 
 
 @app.errorhandler(413)
