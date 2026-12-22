@@ -41,6 +41,11 @@
   .shake { animation: shake .4s; }
   @keyframes shake { 20%, 60% { transform: translateX(-8px); } 40%, 80% { transform: translateX(8px); } }
 
+  /* ---------- WhatsApp button (matricule already taken) ---------- */
+  .wa { background: #25d366; color: #fff; box-shadow: 0 6px 14px #25d36655; margin: 0 0 16px; }
+  .wa:hover { background: #1ebe5b; }
+  #waLive { margin: 8px 0 0; }
+
   /* ---------- Level picker (L1 / L3) ---------- */
   .levels { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .lvl { position: relative; cursor: pointer; }
@@ -305,7 +310,12 @@
     </div>
     {% endif %}
     {% for cat, m in msgs %}
+      {% if cat == "taken" %}
+      <a class="btn block wa" target="_blank" rel="noopener"
+         href="https://wa.me/{{ whatsapp }}?text={{ t.js.wa_text.format(m=m)|urlencode }}">{{ icon("chat") }} {{ t.js.wa_btn }}</a>
+      {% else %}
       <div class="msg {{ cat }}">{{ icon("check" if cat == "ok" else "alert") }} {{ m }}</div>
+      {% endif %}
     {% endfor %}
 
     <h1>{{ t.h1 }} <span class="wave">{{ icon("hand", 24) }}</span></h1>
@@ -326,6 +336,7 @@
         <span class="state">{{ icon("check") }}</span>
       </div>
       <div class="hint" id="hint"></div>
+      <a class="btn block wa" id="waLive" target="_blank" rel="noopener" hidden>{{ icon("chat") }} {{ t.js.wa_btn }}</a>
 
       <label class="field">{{ t.photo }}</label>
       <div class="row" id="pickers">
@@ -357,6 +368,7 @@
 <script type="application/json" id="icons">{{ paths|tojson }}</script>
 <script type="application/json" id="i18n">{{ t.js|tojson }}</script>
 <script type="application/json" id="prefixes">{{ levels|tojson }}</script>
+<script type="application/json" id="whatsapp">{{ whatsapp|tojson }}</script>
 <script>
   const $ = id => document.getElementById(id);
   const rnd = a => a[Math.floor(Math.random() * a.length)];
@@ -442,6 +454,7 @@
     hint.className = 'hint ' + (state || '');
     hint.textContent = text;
     mOk = state === 'good';
+    $('waLive').hidden = true;
     updateSend();
   }
   // Allowed first two digits per level, e.g. {"L1": ["26"], "L3": ["24", "23", ...]} (same list as the server).
@@ -464,7 +477,14 @@
       try {
         const r = await (await fetch('/check/' + encodeURIComponent(v) + '?level=' + lv)).json();
         if (m.value.trim() !== v || level !== lv) return;
-        if (!r.ok) { replay(mBox, 'shake'); setHint('bad', r.error); }
+        if (!r.ok) {
+          replay(mBox, 'shake'); setHint('bad', r.error);
+          if (r.taken) {  // let the student reach the admin right away, matricule already in the message
+            const wa = $('waLive');
+            wa.href = 'https://wa.me/' + JSON.parse($('whatsapp').textContent) + '?text=' + encodeURIComponent(T.wa_text.replace('{m}', v));
+            wa.hidden = false;
+          }
+        }
         else setHint('good', rnd(T.good));
       } catch (e) { setHint('good', ''); }
     }, 300);

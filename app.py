@@ -29,6 +29,7 @@ LEVELS = {
 }
 for _level in LEVELS:
     (UPLOAD_DIR / _level / "originals").mkdir(parents=True, exist_ok=True)
+WHATSAPP = "22237360696"  # admin's WhatsApp (international format, no "+"): students whose matricule is taken write here
 MAX_SIDE = 1200  # px, photos are resized so the longest side fits
 MAX_DISK = 350 * 1024 * 1024  # photos only; the 512 MB account also holds ~100 MB of libraries
 Image.MAX_IMAGE_PIXELS = 60_000_000  # bigger images are refused instead of eating all the memory
@@ -79,6 +80,23 @@ if PRODUCTION and (len(ADMIN_PASSWORD) < 12 or ADMIN_PASSWORD.lower() in EXAMPLE
 
 MAX_FAILS, LOCK_SECONDS = 5, 15 * 60
 failed_logins = {}  # ip -> (count, first failure time); per process, reset on restart
+
+# Uploads per IP. Generous, because a whole classroom or campus Wi-Fi shares one public IP;
+# enough to stop a script from filling the disk with fake photos.
+MAX_UPLOADS, UPLOAD_WINDOW = 30, 10 * 60
+recent_uploads = {}  # ip -> [timestamps]; per process, reset on restart
+
+
+def too_many_uploads(ip):
+    now = time.time()
+    for other in [k for k, ts in recent_uploads.items() if now - ts[-1] > UPLOAD_WINDOW]:
+        del recent_uploads[other]  # forget quiet IPs so the dict stays small
+    stamps = [x for x in recent_uploads.get(ip, []) if now - x < UPLOAD_WINDOW]
+    if len(stamps) >= MAX_UPLOADS:
+        recent_uploads[ip] = stamps
+        return True
+    recent_uploads[ip] = stamps + [now]
+    return False
 
 
 @app.before_request
@@ -194,7 +212,7 @@ def check_matricule(matricule, level):
 @app.route("/check/<matricule>")
 def check(matricule):
     error = check_matricule(matricule, request.args.get("level"))
-    return {"ok": error is None, "error": error}
+    return {"ok": error is None, "error": error, "taken": error is not None and is_taken(matricule)}
 
 
 @app.route("/", methods=["GET", "POST"])
@@ -205,8 +223,12 @@ def index():
         file = request.files.get("photo")
         error = check_matricule(matricule, level)
         back = redirect(url_for("index", level=level if level in LEVELS else None))
-        if error:
+        if too_many_uploads(request.remote_addr):
+            flash(t("err_slow"), "error")
+        elif error:
             flash(error, "error")
+            if is_taken(matricule):
+                flash(matricule, "taken")  # shows the WhatsApp button
         elif not file:
             flash(t("err_nophoto"), "error")
         elif sum(p.stat().st_size for p in UPLOAD_DIR.rglob("*") if p.is_file()) > MAX_DISK:
@@ -223,6 +245,7 @@ def index():
                     img.save(out, "JPEG", quality=85)
             except FileExistsError:
                 flash(t("err_taken", m=matricule), "error")
+                flash(matricule, "taken")
                 return back
             original = request.files.get("original")  # sent when the browser whitened the background
             if original:
@@ -234,7 +257,7 @@ def index():
         return back
     level = request.args.get("level")  # a link like /?level=L3 pre-selects the level
     return render_template("index.html", lang=lang(), t=TEXT[lang()], levels=LEVELS,
-                           level=level if level in LEVELS else None)
+                           level=level if level in LEVELS else None, whatsapp=WHATSAPP)
 
 
 @app.route("/admin/login", methods=["GET", "POST"])
